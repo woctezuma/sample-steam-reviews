@@ -4,28 +4,28 @@
 # -   GloVe embeddings withing spaCy: https://spacy.io/models/en#section-en_vectors_web_lg
 # -   GloVe embeddings: https://nlp.stanford.edu/projects/glove/
 
+import argparse
 import string
+from pathlib import Path
 
 import numpy as np
 import spacy
 from keras.callbacks import LambdaCallback, ModelCheckpoint
 from keras.initializers import Constant
-from keras.layers import Dense
-from keras.layers.core import Dropout
-from keras.layers.embeddings import Embedding
-from keras.layers.recurrent import LSTM
+from keras.layers import Dense, Dropout, Embedding, Input, LSTM
 from keras.models import Sequential, load_model
 
 from download_review_data import get_artifact_app_id
 from export_review_data import get_output_file_name
+from project_paths import DEFAULT_MODEL_DIR, DEFAULT_OUTPUT_DIR
 
 
-def chunks(l, n, overlap_size=0):
+def chunks(items, n, overlap_size=0):
     # Reference: https://stackoverflow.com/a/36586925/
     # Reference: https://stackoverflow.com/a/312464
-    """Yield successive n-sized chunks from l."""
-    for i in range(0, len(l), n - overlap_size):
-        yield l[i : i + n]
+    """Yield successive n-sized chunks from items."""
+    for i in range(0, len(items), n - overlap_size):
+        yield items[i : i + n]
 
 
 def sample(preds, temperature=1.0):
@@ -84,7 +84,10 @@ def train_model(
     full_model_filename=None,
     initial_epoch=0,
     filter_max=True,
+    model_dir=None,
 ):
+    model_dir = Path(model_dir) if model_dir is not None else DEFAULT_MODEL_DIR
+    model_dir.mkdir(parents=True, exist_ok=True)
     if overlap_size is None:
         overlap_size = max_sentence_len - 1
 
@@ -126,12 +129,7 @@ def train_model(
 
     def true_word2idx(my_word):
         my_key = word_model.strings[my_word]
-        try:
-            my_row = word_model.vectors.key2row[my_key]
-        except KeyError:
-            print(f'Word {my_word} unknown')
-            my_row = 2091  # the row for 'cat' word
-        return my_row
+        return word_model.vectors.find(key=my_key)
 
     def true_idx2word(my_row):
         my_key = list(word_model.vectors.keys())[my_row]
@@ -171,6 +169,7 @@ def train_model(
 
     print('\nTraining LSTM...')
     model = Sequential()
+    model.add(Input(shape=(None,), dtype='int32'))
     model.add(
         Embedding(
             input_dim=vocab_size,
@@ -193,7 +192,9 @@ def train_model(
     print_callback = LambdaCallback(on_epoch_end=on_epoch_end)
 
     save_callback = ModelCheckpoint(
-        filepath='model.word_level_rnn_with_embeddings.epoch_{epoch:02d}.hdf5',
+        filepath=str(
+            model_dir / 'model.word_level_rnn_with_embeddings.epoch_{epoch:02d}.keras',
+        ),
         save_weights_only=False,
     )
 
@@ -228,7 +229,10 @@ def get_examples_of_sentence_start():
         'i do not like this game because',
         'the',
         'a',
-        'Sadly, randomness affects the most important aspects of gameplay. From a competitive standpoint, this game feels very much like Gwent in how alot it is a game of math. If you really want to play a card game, look for',
+        'Sadly, randomness affects the most important aspects of gameplay. '
+        'From a competitive standpoint, this game feels very much like Gwent '
+        'in how alot it is a game of math. If you really want to play a card '
+        'game, look for',
     ]
 
     return texts
@@ -247,7 +251,7 @@ def generic_generate_next(
     tokens = tokenize(sentence, word_model)
     word_idxs = [word_indices[word] for word in tokens]
     for _i in range(num_generated):
-        prediction = model.predict(x=np.array(word_idxs))
+        prediction = model.predict(x=np.array([word_idxs]), verbose=0)[0]
         idx = sample(prediction[-1], temperature=0.7)
         word_idxs.append(idx)
 
@@ -274,54 +278,53 @@ def generate_examples(
     return
 
 
-def get_vocabulary_file_name():
-    vocabulary_file_name = 'vocabulary.word_level_rnn_with_embeddings.txt'
-    return vocabulary_file_name
+def get_vocabulary_file_name(model_dir=None):
+    directory = Path(model_dir) if model_dir is not None else DEFAULT_MODEL_DIR
+    return directory / 'vocabulary.word_level_rnn_with_embeddings.txt'
 
 
-if __name__ == "__main__":
-    # Caveat: you need to first run the following command in the terminal:
-    #    python -m spacy download en_vectors_web_lg
+def build_argument_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--app-id', type=int, default=get_artifact_app_id())
+    parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--model-dir', type=Path, default=DEFAULT_MODEL_DIR)
+    parser.add_argument('--initial-model', type=Path)
+    parser.add_argument('--epochs', type=int, default=20)
+    parser.add_argument('--max-sentence-len', type=int, default=40)
+    parser.add_argument('--overlap-size', type=int, default=35)
+    parser.add_argument('--keep-partial-sentences', action='store_true')
+    parser.add_argument('--skip-generation', action='store_true')
+    return parser
 
-    app_id = get_artifact_app_id()
-    text_file_name = get_output_file_name(app_id)
 
-    max_sentence_len = 40
-    overlap_size = 35
-    num_epochs = 20
-    initial_epoch = 0
-    full_model_filename = None  # 'model.word_level_rnn_with_embeddings.epoch_{:02d}.hdf5'.format(initial_epoch)
-    filter_max = True
-
-    # Train
-
+def main(argv=None):
+    args = build_argument_parser().parse_args(argv)
+    text_file_name = get_output_file_name(args.app_id, args.output_dir)
     model, sorted_data_driven_vocabulary = train_model(
         path=text_file_name,
-        max_sentence_len=max_sentence_len,
-        overlap_size=overlap_size,
-        num_epochs=num_epochs,
-        full_model_filename=full_model_filename,
-        initial_epoch=initial_epoch,
-        filter_max=filter_max,
+        max_sentence_len=args.max_sentence_len,
+        overlap_size=args.overlap_size,
+        num_epochs=args.epochs,
+        full_model_filename=args.initial_model,
+        filter_max=not args.keep_partial_sentences,
+        model_dir=args.model_dir,
     )
 
-    with open(get_vocabulary_file_name(), 'w', encoding='utf-8') as f:
-        print(sorted_data_driven_vocabulary, file=f)
-
-    # Show results
-
-    load_previous_vocabulary = False
-
-    if load_previous_vocabulary:
-        with open(get_vocabulary_file_name(), encoding='utf-8') as f:
-            sorted_data_driven_vocabulary = f.readlines()
-
-    nlp = spacy.load('en_vectors_web_lg')
-    word_model = nlp.vocab
-
-    generate_examples(
-        model,
-        sorted_data_driven_vocabulary,
-        word_model,
-        num_generated=10,
+    vocabulary_path = get_vocabulary_file_name(args.model_dir)
+    vocabulary_path.write_text(
+        repr(sorted_data_driven_vocabulary) + '\n',
+        encoding='utf-8',
     )
+
+    if not args.skip_generation:
+        nlp = spacy.load('en_vectors_web_lg')
+        generate_examples(
+            model,
+            sorted_data_driven_vocabulary,
+            nlp.vocab,
+            num_generated=10,
+        )
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,33 @@
+{
+  "query_summary": {
+    "total_reviews": 3,
+    "total_positive": 2,
+    "total_negative": 1,
+    "review_score": 7,
+    "review_score_desc": "Very Positive"
+  },
+  "reviews": {
+    "1": {
+      "recommendationid": "1",
+      "language": "english",
+      "voted_up": true,
+      "weighted_vote_score": "0.50",
+      "review": "A positive review with enough detail to be useful."
+    },
+    "2": {
+      "recommendationid": "2",
+      "language": "english",
+      "voted_up": false,
+      "weighted_vote_score": "0.90",
+      "review": "A negative review with enough detail to be useful."
+    },
+    "3": {
+      "recommendationid": "3",
+      "language": "french",
+      "voted_up": true,
+      "weighted_vote_score": "0.70",
+      "review": "Un avis positif avec suffisamment de détails."
+    }
+  },
+  "cursors": {}
+}

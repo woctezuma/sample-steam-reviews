@@ -12,19 +12,21 @@ If you try this script on new data, make sure your corpus
 has at least ~100k characters. ~1M is better.
 '''
 
+import argparse
 import random
 import string
 import sys
+from pathlib import Path
 
 import numpy as np
 from keras.callbacks import LambdaCallback, ModelCheckpoint
-from keras.layers import LSTM, Dense
-from keras.layers.core import Dropout
+from keras.layers import LSTM, Dense, Dropout, Input
 from keras.models import Sequential, load_model
-from keras.utils.data_utils import get_file
+from keras.utils import get_file
 
 from download_review_data import get_artifact_app_id
 from export_review_data import get_output_file_name
+from project_paths import DEFAULT_MODEL_DIR, DEFAULT_OUTPUT_DIR
 
 
 def read_input(path=None):
@@ -119,12 +121,14 @@ def train_model(
     num_epochs=60,
     full_model_filename=None,
     initial_epoch=0,
+    model_dir=None,
 ):
+    model_dir = Path(model_dir) if model_dir is not None else DEFAULT_MODEL_DIR
+    model_dir.mkdir(parents=True, exist_ok=True)
     params = get_params(maxlen)
 
     chars = params['chars']
     char_indices = params['char_indices']
-    indices_char = params['indices_char']
 
     # Remove unusual characters
     text = trim_text(text, chars)
@@ -140,8 +144,8 @@ def train_model(
     print('nb sequences:', len(sentences))
 
     print('Vectorization...')
-    x = np.zeros((len(sentences), maxlen, len(chars)), dtype=np.bool)
-    y = np.zeros((len(sentences), len(chars)), dtype=np.bool)
+    x = np.zeros((len(sentences), maxlen, len(chars)), dtype=bool)
+    y = np.zeros((len(sentences), len(chars)), dtype=bool)
     for i, sentence in enumerate(sentences):
         for t, char in enumerate(sentence):
             x[i, t, char_indices[char]] = 1
@@ -150,7 +154,8 @@ def train_model(
     # build the model: a single LSTM
     print('Build model...')
     model = Sequential()
-    model.add(LSTM(512, return_sequences=True, input_shape=(maxlen, len(chars))))
+    model.add(Input(shape=(maxlen, len(chars))))
+    model.add(LSTM(512, return_sequences=True))
     model.add(Dropout(0.5))
     model.add(LSTM(512, return_sequences=False))
     model.add(Dropout(0.5))
@@ -173,7 +178,7 @@ def train_model(
     print_callback = LambdaCallback(on_epoch_end=on_epoch_end)
 
     save_callback = ModelCheckpoint(
-        filepath='model.char_level_rnn.epoch_{epoch:02d}.hdf5',
+        filepath=str(model_dir / 'model.char_level_rnn.epoch_{epoch:02d}.keras'),
         save_weights_only=False,
     )
 
@@ -202,25 +207,36 @@ def train_model(
     return model
 
 
-if __name__ == '__main__':
-    app_id = get_artifact_app_id()
-    text = read_input(get_output_file_name(app_id))
+def build_argument_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--app-id', type=int, default=get_artifact_app_id())
+    parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--model-dir', type=Path, default=DEFAULT_MODEL_DIR)
+    parser.add_argument('--initial-model', type=Path)
+    parser.add_argument('--epochs', type=int, default=20)
+    parser.add_argument('--maxlen', type=int, default=20)
+    return parser
 
-    maxlen = 20
-    params = get_params(maxlen)
 
+def main(argv=None):
+    args = build_argument_parser().parse_args(argv)
+    text = read_input(get_output_file_name(args.app_id, args.output_dir))
+    params = get_params(args.maxlen)
     text = trim_text(text, params['chars'])
-
     model = train_model(
         text,
-        maxlen,
-        num_epochs=20,
-        full_model_filename=None,
-        initial_epoch=0,
+        maxlen=args.maxlen,
+        num_epochs=args.epochs,
+        full_model_filename=args.initial_model,
+        model_dir=args.model_dir,
     )
 
-    start_index = random.randint(0, len(text) - maxlen - 1)
+    start_index = random.randint(0, len(text) - args.maxlen - 1)
     for diversity in [0.2, 0.5, 1.0, 1.2]:
         print('----- diversity:', diversity)
-        sentence = text[start_index : start_index + maxlen]
+        sentence = text[start_index : start_index + args.maxlen]
         sample_new_text(sentence, model, params, diversity)
+
+
+if __name__ == '__main__':
+    main()

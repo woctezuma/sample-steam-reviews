@@ -1,10 +1,13 @@
-from download_review_data import load_reviews
+import argparse
+from pathlib import Path
+
+from download_review_data import get_artifact_app_id, load_reviews
 from filter_review_data import cluster_reviews_by_language
+from project_paths import DEFAULT_DATA_DIR
 
 
 def print_global_summary(review_dict):
     query_summary = review_dict['query_summary']
-
     positive = query_summary['total_positive']
     negative = query_summary['total_negative']
 
@@ -21,8 +24,6 @@ def print_global_summary(review_dict):
     if query_summary['total_reviews'] != (positive + negative):
         raise AssertionError()
 
-    return
-
 
 def print_regional_summary(review_dict):
     languages = cluster_reviews_by_language(review_dict, verbose=True)
@@ -36,7 +37,6 @@ def print_regional_summary(review_dict):
         negative = language_stats[False]
         num_reviews = len(positive) + len(negative)
         ratio_num_reviews = len(positive) / num_reviews
-
         positive_length = sum(
             map(
                 len,
@@ -62,10 +62,20 @@ def print_regional_summary(review_dict):
             ),
         )
 
-    return
+
+def build_argument_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--app-id', type=int, default=get_artifact_app_id())
+    parser.add_argument('--data-dir', type=Path, default=DEFAULT_DATA_DIR)
+    return parser
+
+
+def main(argv=None):
+    args = build_argument_parser().parse_args(argv)
+    review_dict = load_reviews(args.app_id, data_dir=args.data_dir)
+    print_global_summary(review_dict)
+    print_regional_summary(review_dict)
 
 
 if __name__ == '__main__':
-    review_dict = load_reviews()
-    print_global_summary(review_dict)
-    print_regional_summary(review_dict)
+    main()
