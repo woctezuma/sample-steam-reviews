@@ -1,0 +1,5 @@
+-r requirements.txt
+keras==3.16.0
+numpy==2.5.5
+spacy==3.8.21
+tensorflow==2.22.1
